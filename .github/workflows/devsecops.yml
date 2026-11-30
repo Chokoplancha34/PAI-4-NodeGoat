@@ -9,7 +9,7 @@ on:
 
 jobs:
   # ==========================================
-  # FASE 1: SAST (Semgrep) y SCA (Dependency-Check)
+  # FASE 1A (EN PARALELO): SAST & SCA
   # ==========================================
   sast-sca:
     name: SAST & SCA Analysis
@@ -26,12 +26,12 @@ jobs:
             p/nodejs
             p/owasp-top-ten
         env:
-          SEMGREP_REPO_NAME: ${{ github.repository }}
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
 
       - name: Export Semgrep JSON Report
         run: |
           pip install semgrep
-          semgrep --config p/security-audit --config p/nodejs --json -o semgrep.json . || true
+          semgrep --config p/security-audit --config p/nodejs --config p/owasp-top-ten --json -o semgrep.json . || true
 
       - name: Run OWASP Dependency-Check (SCA)
         uses: dependency-check/Dependency-Check_Action@main
@@ -46,6 +46,7 @@ jobs:
 
       - name: Upload SAST & SCA Artifacts
         uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: sast-sca-reports
           path: |
@@ -54,12 +55,12 @@ jobs:
           if-no-files-found: warn
 
   # ==========================================
-  # FASE 2: Build Docker & Trivy (Container + IaC)
+  # FASE 1B (EN PARALELO): Container & IaC (K8s)
   # ==========================================
   container-iac-scan:
     name: Container & IaC Security (Trivy)
     runs-on: ubuntu-latest
-    needs: sast-sca
+    # Sin 'needs:' para ejecutarse en paralelo con sast-sca
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -70,38 +71,41 @@ jobs:
       - name: Run Trivy Vulnerability Scanner (Container)
         uses: aquasecurity/trivy-action@master
         with:
-          version: 'latest'
           image-ref: 'nodegoat:ci'
           format: 'json'
           output: 'trivy-container.json'
           severity: 'CRITICAL,HIGH,MEDIUM,LOW'
           exit-code: '0'
+          version: 'latest'
 
       - name: Run Trivy IaC Scanner (Kubernetes)
         uses: aquasecurity/trivy-action@master
         with:
-          version: 'latest'
           scan-type: 'config'
           scan-ref: 'k8s/'
           format: 'json'
           output: 'trivy-iac.json'
+          severity: 'CRITICAL,HIGH,MEDIUM,LOW'
           exit-code: '0'
+          version: 'latest'
 
       - name: Upload Trivy Artifacts
         uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: trivy-reports
           path: |
             trivy-container.json
             trivy-iac.json
+          if-no-files-found: warn
 
- # ==========================================
-  # FASE 3: DAST (OWASP ZAP Baseline Scan)
+  # ==========================================
+  # FASE 2: DAST (OWASP ZAP Baseline Scan)
   # ==========================================
   dast-scan:
     name: DAST Analysis (OWASP ZAP)
     runs-on: ubuntu-latest
-    needs: container-iac-scan
+    needs: [sast-sca, container-iac-scan]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -132,13 +136,14 @@ jobs:
 
       - name: Upload DAST Artifact
         uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: dast-reports
           path: zap-report.xml
           if-no-files-found: warn
 
   # ==========================================
-  # FASE 4: Ingesta Centralizada en DefectDojo
+  # FASE 3: Ingesta Centralizada en DefectDojo
   # ==========================================
   defectdojo-import:
     name: Upload Reports to DefectDojo
@@ -146,7 +151,7 @@ jobs:
     needs: [sast-sca, container-iac-scan, dast-scan]
     if: always()
     steps:
-      - name: Download All Scan Artifacts
+      - name: Download All Security Reports
         uses: actions/download-artifact@v4
         with:
           path: all-reports
@@ -166,27 +171,29 @@ jobs:
       - name: Import Semgrep Report to DefectDojo
         if: steps.check_dd.outputs.available == 'true' && hashFiles('all-reports/sast-sca-reports/semgrep.json') != ''
         run: |
-          curl -s -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+          curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
             -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
             -F "scan_type=Semgrep JSON Report" \
             -F "file=@all-reports/sast-sca-reports/semgrep.json" \
             -F "product_name=OWASP NodeGoat" \
-            -F "product_type_name=Research and Development" \
             -F "engagement_name=CI/CD DevSecOps Pipeline" \
             -F "auto_create_context=true" \
+            -F "active=true" \
+            -F "verified=false" \
             -F "close_old_findings=true"
 
       - name: Import Dependency-Check Report to DefectDojo
         if: steps.check_dd.outputs.available == 'true' && hashFiles('all-reports/sast-sca-reports/dependency-check-report.xml') != ''
         run: |
-          curl -s -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+          curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
             -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
             -F "scan_type=Dependency Check Scan" \
             -F "file=@all-reports/sast-sca-reports/dependency-check-report.xml" \
             -F "product_name=OWASP NodeGoat" \
-            -F "product_type_name=Research and Development" \
             -F "engagement_name=CI/CD DevSecOps Pipeline" \
             -F "auto_create_context=true" \
+            -F "active=true" \
+            -F "verified=false" \
             -F "close_old_findings=true"
 
       - name: Import Trivy Container & IaC Reports to DefectDojo
@@ -194,26 +201,29 @@ jobs:
         run: |
           for file in all-reports/trivy-reports/*.json; do
             if [ -f "$file" ]; then
-              curl -s -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+              curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
                 -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
                 -F "scan_type=Trivy Scan" \
                 -F "file=@$file" \
                 -F "product_name=OWASP NodeGoat" \
-                -F "product_type_name=Research and Development" \
                 -F "engagement_name=CI/CD DevSecOps Pipeline" \
-                -F "auto_create_context=true"
+                -F "auto_create_context=true" \
+                -F "active=true" \
+                -F "verified=false" \
+                -F "close_old_findings=true"
             fi
           done
 
       - name: Import OWASP ZAP Report to DefectDojo
         if: steps.check_dd.outputs.available == 'true' && hashFiles('all-reports/dast-reports/zap-report.xml') != ''
         run: |
-          curl -s -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+          curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
             -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
             -F "scan_type=ZAP Scan" \
             -F "file=@all-reports/dast-reports/zap-report.xml" \
             -F "product_name=OWASP NodeGoat" \
-            -F "product_type_name=Research and Development" \
             -F "engagement_name=CI/CD DevSecOps Pipeline" \
             -F "auto_create_context=true" \
-            -F "close_old_findings=true"
+            -F "active=true" \
+            -F "verified=false" \
+            -F "close_old_findings=true" 
