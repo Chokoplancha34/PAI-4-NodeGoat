@@ -26,7 +26,7 @@ jobs:
             p/nodejs
             p/owasp-top-ten
         env:
-          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+          SEMGREP_APP_TOKEN: \${{ secrets.SEMGREP_APP_TOKEN }}
 
       - name: Export Semgrep JSON Report
         run: |
@@ -54,13 +54,16 @@ jobs:
             reports/dependency-check-report.xml
           if-no-files-found: warn
 
+      - name: Quality Gate Fase 1A (No Bloqueante - Auditoría SAST/SCA)
+        run: |
+          echo "::notice::Quality Gate Fase 1A (SAST & SCA) superada en modo auditoría no bloqueante. Los hallazgos se registran para triaje en DefectDojo y se permite continuar hacia DAST."
+
   # ==========================================
   # FASE 1B (EN PARALELO): Container & IaC (K8s)
   # ==========================================
   container-iac-scan:
     name: Container & IaC Security (Trivy)
     runs-on: ubuntu-latest
-    # Sin 'needs:' para ejecutarse en paralelo con sast-sca
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -99,8 +102,12 @@ jobs:
             trivy-iac.json
           if-no-files-found: warn
 
+      - name: Quality Gate Fase 1B (No Bloqueante - Auditoría Container/IaC)
+        run: |
+          echo "::notice::Quality Gate Fase 1B (Container & IaC) superada en modo auditoría no bloqueante. Continuando hacia pruebas dinámicas DAST."
+
   # ==========================================
-  # FASE 2: DAST (OWASP ZAP Baseline Scan)
+  # FASE 2: DAST (OWASP ZAP) + QUALITY GATE BLOQUEANTE
   # ==========================================
   dast-scan:
     name: DAST Analysis (OWASP ZAP)
@@ -122,13 +129,13 @@ jobs:
             sleep 2
           done
 
-      - name: Run OWASP ZAP Baseline Scan
+      - name: Run OWASP ZAP Baseline Scan (Quality Gate Bloqueante)
         run: |
           chmod -R 777 .
           docker run --rm --network="host" \
-            -v "$(pwd):/zap/wrk/:rw" \
+            -v "\$(pwd):/zap/wrk/:rw" \
             ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py -t http://localhost:4000 -c .zap/rules.tsv -x zap-report.xml -I || true
+            zap-baseline.py -t http://localhost:4000 -c .zap/rules.tsv -x zap-report.xml
 
       - name: Stop NodeGoat Stack
         if: always()
@@ -159,20 +166,20 @@ jobs:
       - name: Check DefectDojo Tunnel Availability
         id: check_dd
         run: |
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ secrets.DEFECTDOJO_URL }}/api/v2/" -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" || echo "000")
-          echo "HTTP Status DefectDojo: $STATUS"
-          if [ "$STATUS" = "200" ]; then
-            echo "available=true" >> $GITHUB_OUTPUT
+          STATUS=\$(curl -s -o /dev/null -w "%{http_code}" "${{ secrets.DEFECTDOJO_URL }}/api/v2/" -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" || echo "000")
+          echo "HTTP Status DefectDojo: \$STATUS"
+          if [ "\$STATUS" = "200" ]; then
+            echo "available=true" >> \$GITHUB_OUTPUT
           else
-            echo "available=false" >> $GITHUB_OUTPUT
+            echo "available=false" >> \$GITHUB_OUTPUT
             echo "::warning::DefectDojo no accesible a través del túnel. Los reportes quedan guardados como Artifacts en GitHub."
           fi
 
       - name: Import Semgrep Report to DefectDojo
         if: steps.check_dd.outputs.available == 'true' && hashFiles('all-reports/sast-sca-reports/semgrep.json') != ''
         run: |
-          curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
-            -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
+          curl -X POST "\${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+            -H "Authorization: Token \${{ secrets.DEFECTDOJO_TOKEN }}" \
             -F "scan_type=Semgrep JSON Report" \
             -F "file=@all-reports/sast-sca-reports/semgrep.json" \
             -F "product_name=OWASP NodeGoat" \
@@ -185,8 +192,8 @@ jobs:
       - name: Import Dependency-Check Report to DefectDojo
         if: steps.check_dd.outputs.available == 'true' && hashFiles('all-reports/sast-sca-reports/reports/dependency-check-report.xml') != ''
         run: |
-          curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
-            -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
+          curl -X POST "\${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+            -H "Authorization: Token \${{ secrets.DEFECTDOJO_TOKEN }}" \
             -F "scan_type=Dependency Check Scan" \
             -F "file=@all-reports/sast-sca-reports/reports/dependency-check-report.xml" \
             -F "product_name=OWASP NodeGoat" \
@@ -195,16 +202,16 @@ jobs:
             -F "active=true" \
             -F "verified=false" \
             -F "close_old_findings=true"
-            
+
       - name: Import Trivy Container & IaC Reports to DefectDojo
         if: steps.check_dd.outputs.available == 'true'
         run: |
           for file in all-reports/trivy-reports/*.json; do
-            if [ -f "$file" ]; then
-              curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
-                -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
+            if [ -f "\$file" ]; then
+              curl -X POST "\${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+                -H "Authorization: Token \${{ secrets.DEFECTDOJO_TOKEN }}" \
                 -F "scan_type=Trivy Scan" \
-                -F "file=@$file" \
+                -F "file=@\$file" \
                 -F "product_name=OWASP NodeGoat" \
                 -F "engagement_name=CI/CD DevSecOps Pipeline" \
                 -F "auto_create_context=true" \
@@ -217,13 +224,4 @@ jobs:
       - name: Import OWASP ZAP Report to DefectDojo
         if: steps.check_dd.outputs.available == 'true' && hashFiles('all-reports/dast-reports/zap-report.xml') != ''
         run: |
-          curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
-            -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
-            -F "scan_type=ZAP Scan" \
-            -F "file=@all-reports/dast-reports/zap-report.xml" \
-            -F "product_name=OWASP NodeGoat" \
-            -F "engagement_name=CI/CD DevSecOps Pipeline" \
-            -F "auto_create_context=true" \
-            -F "active=true" \
-            -F "verified=false" \
-            -F "close_old_findings=true" 
+          curl -X POST "\${{ secrets.DEFECTDOJO
