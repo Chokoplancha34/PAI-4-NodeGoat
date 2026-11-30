@@ -26,7 +26,7 @@ jobs:
             p/nodejs
             p/owasp-top-ten
         env:
-          SEMGREP_APP_TOKEN: \${{ secrets.SEMGREP_APP_TOKEN }}
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
 
       - name: Export Semgrep JSON Report
         run: |
@@ -133,7 +133,7 @@ jobs:
         run: |
           chmod -R 777 .
           docker run --rm --network="host" \
-            -v "\$(pwd):/zap/wrk/:rw" \
+            -v "$(pwd):/zap/wrk/:rw" \
             ghcr.io/zaproxy/zaproxy:stable \
             zap-baseline.py -t http://localhost:4000 -c .zap/rules.tsv -x zap-report.xml
 
@@ -166,20 +166,20 @@ jobs:
       - name: Check DefectDojo Tunnel Availability
         id: check_dd
         run: |
-          STATUS=\$(curl -s -o /dev/null -w "%{http_code}" "${{ secrets.DEFECTDOJO_URL }}/api/v2/" -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" || echo "000")
-          echo "HTTP Status DefectDojo: \$STATUS"
-          if [ "\$STATUS" = "200" ]; then
-            echo "available=true" >> \$GITHUB_OUTPUT
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ secrets.DEFECTDOJO_URL }}/api/v2/" -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" || echo "000")
+          echo "HTTP Status DefectDojo: $STATUS"
+          if [ "$STATUS" = "200" ]; then
+            echo "available=true" >> $GITHUB_OUTPUT
           else
-            echo "available=false" >> \$GITHUB_OUTPUT
+            echo "available=false" >> $GITHUB_OUTPUT
             echo "::warning::DefectDojo no accesible a través del túnel. Los reportes quedan guardados como Artifacts en GitHub."
           fi
 
       - name: Import Semgrep Report to DefectDojo
         if: steps.check_dd.outputs.available == 'true' && hashFiles('all-reports/sast-sca-reports/semgrep.json') != ''
         run: |
-          curl -X POST "\${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
-            -H "Authorization: Token \${{ secrets.DEFECTDOJO_TOKEN }}" \
+          curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+            -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
             -F "scan_type=Semgrep JSON Report" \
             -F "file=@all-reports/sast-sca-reports/semgrep.json" \
             -F "product_name=OWASP NodeGoat" \
@@ -192,8 +192,8 @@ jobs:
       - name: Import Dependency-Check Report to DefectDojo
         if: steps.check_dd.outputs.available == 'true' && hashFiles('all-reports/sast-sca-reports/reports/dependency-check-report.xml') != ''
         run: |
-          curl -X POST "\${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
-            -H "Authorization: Token \${{ secrets.DEFECTDOJO_TOKEN }}" \
+          curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+            -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
             -F "scan_type=Dependency Check Scan" \
             -F "file=@all-reports/sast-sca-reports/reports/dependency-check-report.xml" \
             -F "product_name=OWASP NodeGoat" \
@@ -207,11 +207,11 @@ jobs:
         if: steps.check_dd.outputs.available == 'true'
         run: |
           for file in all-reports/trivy-reports/*.json; do
-            if [ -f "\$file" ]; then
-              curl -X POST "\${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
-                -H "Authorization: Token \${{ secrets.DEFECTDOJO_TOKEN }}" \
+            if [ -f "$file" ]; then
+              curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+                -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
                 -F "scan_type=Trivy Scan" \
-                -F "file=@\$file" \
+                -F "file=@$file" \
                 -F "product_name=OWASP NodeGoat" \
                 -F "engagement_name=CI/CD DevSecOps Pipeline" \
                 -F "auto_create_context=true" \
@@ -224,4 +224,13 @@ jobs:
       - name: Import OWASP ZAP Report to DefectDojo
         if: steps.check_dd.outputs.available == 'true' && hashFiles('all-reports/dast-reports/zap-report.xml') != ''
         run: |
-          curl -X POST "\${{ secrets.DEFECTDOJO
+          curl -X POST "${{ secrets.DEFECTDOJO_URL }}/api/v2/import-scan/" \
+            -H "Authorization: Token ${{ secrets.DEFECTDOJO_TOKEN }}" \
+            -F "scan_type=ZAP Scan" \
+            -F "file=@all-reports/dast-reports/zap-report.xml" \
+            -F "product_name=OWASP NodeGoat" \
+            -F "engagement_name=CI/CD DevSecOps Pipeline" \
+            -F "auto_create_context=true" \
+            -F "active=true" \
+            -F "verified=false" \
+            -F "close_old_findings=true"
